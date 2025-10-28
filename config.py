@@ -5,6 +5,7 @@ MODEL_NAME = "Basic"
 # --- Deck Configurations ---
 PASSIVE_DECK_NAME = "Japanese::Passive"
 ACTIVE_DECK_NAME = "Japanese::Active"
+IGNORED_DECK_NAME = "休止中カード"
 PASSIVE_KANJI_TAG = "Kanji"
 
 # --- Overall Processing Configuration ---

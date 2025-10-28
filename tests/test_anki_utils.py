@@ -1,51 +1,44 @@
 import unittest
-from unittest.mock import patch, call
+from unittest.mock import patch
 
 import anki_utils
+import config
 
 
 class TestGetInfoForExistingNotes(unittest.TestCase):
     """Tests for the get_info_for_existing_notes function."""
 
     @patch('anki_utils.anki_request')
-    def test_query_is_global_and_correctly_formatted(self, mock_anki_request):
+    def test_query_excludes_ignored_deck_and_is_correctly_formatted(self, mock_anki_request):
         """
-        Verify that the query sent to AnkiConnect is not deck-specific and
-        is formatted correctly for multiple notes.
+        Verify that the query sent to AnkiConnect excludes the ignored deck
+        and is formatted correctly for multiple notes.
         """
         # Mock the response from anki_request to prevent actual network calls
-        # The first call is findNotes, second is notesInfo.
-        # Let's return empty results to keep the test simple.
         mock_anki_request.side_effect = [
             {"result": [], "error": None},  # Mock response for findNotes
             {"result": [], "error": None}   # Mock response for notesInfo
         ]
 
-        deck_name = "any-deck"  # This should be ignored by the function now
-        front_texts = ["front1", "front2 with \"quotes\""]
+        deck_name = "any-deck"  # This should be ignored by the function's query logic
+        front_texts = ["front1", 'front2 with "quotes"']
 
         anki_utils.get_info_for_existing_notes(deck_name, front_texts)
 
-        # We expect anki_request to have been called. Let's check the 'query' parameter
-        # of the 'findNotes' action.
-        # The first call to anki_request should be for 'findNotes'.
+        # Check that anki_request was called for 'findNotes'
         self.assertGreaterEqual(mock_anki_request.call_count, 1, "anki_request was not called")
-
-        # Get the arguments of the first call
         first_call_args = mock_anki_request.call_args_list[0]
-
-        # The call is made with positional args for action and keyword args for params
         action_arg = first_call_args[0][0]
         params_arg = first_call_args[1]
-
         self.assertEqual(action_arg, "findNotes", "The action should be findNotes")
 
-        # The query should not contain the deck name
+        # The query should not contain the target deck name, but should exclude the ignored deck
         actual_query = params_arg.get("query")
-        self.assertNotIn(deck_name, actual_query, "Query should not be deck-specific")
+        self.assertNotIn(deck_name, actual_query, "Query should not be specific to the target deck")
 
-        # Check if the query is formatted as expected
-        expected_query = '("Front:front1" or "Front:front2 with \\\"quotes\\\"")'
+        # Check if the query is formatted as expected, including the deck exclusion
+        expected_fronts = '("Front:front1" or "Front:front2 with \\\"quotes\\\"")'
+        expected_query = f'{expected_fronts} -deck:"{config.IGNORED_DECK_NAME}"'
         self.assertEqual(actual_query, expected_query, "Query format is incorrect")
 
     @patch('anki_utils.anki_request')

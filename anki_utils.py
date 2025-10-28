@@ -51,7 +51,7 @@ def get_info_for_existing_notes(deck_name, front_texts):
     query = f'("Front:{escaped_fronts[0]}"'
     for f in escaped_fronts[1:]:
         query += f' or "Front:{f}"'
-    query += ')'
+    query += f') -deck:"{config.IGNORED_DECK_NAME}"'
 
     find_response = anki_request("findNotes", query=query)
     if not find_response or not find_response.get("result"):
