@@ -51,7 +51,7 @@ def get_info_for_existing_notes(deck_name, front_texts):
     query = f'("Front:{escaped_fronts[0]}"'
     for f in escaped_fronts[1:]:
         query += f' or "Front:{f}"'
-    query += f') -deck:"{config.IGNORED_DECK_NAME}"'
+    query += ')'
 
     find_response = anki_request("findNotes", query=query)
     if not find_response or not find_response.get("result"):
@@ -181,3 +181,15 @@ def launch_anki():
 def open_editor_for_note(note_id):
     """Opens the Anki Edit window for a specific note."""
     return anki_request("guiEditNote", note=note_id)
+
+
+def change_card_deck(card_ids, new_deck):
+    """Moves one or more cards to a different deck."""
+    if not card_ids:
+        return None
+    return anki_request("changeDeck", cards=card_ids, deck=new_deck)
+
+
+def find_cards(query):
+    """Finds card IDs for a given query."""
+    return anki_request("findCards", query=query)

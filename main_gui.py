@@ -255,8 +255,9 @@ class AnkiImporterApp:
             existing_notes_map = anki_utils.get_info_for_existing_notes(deck_name, all_fronts)
 
             notes_to_add = []
-            source_lines_for_notes_to_add = [] # Stores original lines for notes_to_add
+            source_lines_for_notes_to_add = []
             skipped_cards = []
+            notes_to_reactivate = []
             # Use a set to track fronts for this batch to prevent intra-batch duplicates
             fronts_for_bulk_add = set()
 
@@ -265,13 +266,29 @@ class AnkiImporterApp:
                 # Case 1: Card already exists in Anki
                 if front in existing_notes_map:
                     existing_info = existing_notes_map[front]
+                    duplicate_deck_name = existing_info.get("deckName")
+
+                    # If duplicate is in the ignored deck, mark it for reactivation
+                    if duplicate_deck_name == config.IGNORED_DECK_NAME:
+                        logger.info(
+                            f"Found duplicate of '{front}' in ignored deck. Marking for reactivation.")
+                        card_data = {
+                            "front": front, "back_new": card["back"],
+                            "note_id": existing_info["noteId"],
+                            "tags": card["tags"],
+                            "target_deck": deck_name
+                        }
+                        notes_to_reactivate.append(card_data)
+                        continue
+
+                    # Otherwise, treat as a normal duplicate
                     card_data = {
                         "front": front, "back_new": card["back"],
                         "note_id": existing_info["noteId"],
                         "back_old": existing_info["fields"]["Back"]["value"],
                         "tags": card["tags"],
                         "deck_name": deck_name,
-                        "duplicate_deck_name": existing_info.get("deckName")
+                        "duplicate_deck_name": duplicate_deck_name
                     }
                     skipped_cards.append(card_data)
                     continue
@@ -297,18 +314,41 @@ class AnkiImporterApp:
                 source_lines_for_notes_to_add.append(card['line'])
 
             # Update progress before adding notes
-            # Adding notes can be slow, so this stage gets a good chunk of progress bar time
-            q.put({"type": "progress_update", "deck_name": deck_name, "value": 65, "text": f"Adding {len(notes_to_add)} new cards..."})
+            q.put({"type": "progress_update", "deck_name": deck_name, "value": 65,
+                   "text": f"Adding {len(notes_to_add)} new cards..."})
             add_results = anki_utils.add_notes_bulk(notes_to_add)
-            # After adding, jump progress significantly
+
+            # Add notes that were duplicates in the ignored deck
+            q.put({"type": "progress_update", "deck_name": deck_name, "value": 85,
+                   "text": f"Reactivating {len(notes_to_reactivate)} cards..."})
+            reactivated_count = 0
+            for note_data in notes_to_reactivate:
+                note_id = note_data["note_id"]
+                target_deck = note_data["target_deck"]
+                new_back = note_data["back_new"]
+
+                # Find all cards for the note
+                card_ids_response = anki_utils.find_cards(f"nid:{note_id}")
+                if card_ids_response and card_ids_response.get("result"):
+                    card_ids = card_ids_response["result"]
+                    # Move cards to the target deck
+                    anki_utils.change_card_deck(card_ids, target_deck)
+                    # Update the 'Back' field
+                    anki_utils.update_note_fields(note_id, {"Back": new_back})
+                    # Reset the cards to make them new again
+                    anki_utils.reset_cards(card_ids)
+                    reactivated_count += 1
+                else:
+                    logger.warning(f"Could not find cards for note ID {note_id} to reactivate.")
+
             q.put({"type": "progress_update", "deck_name": deck_name, "value": 95, "text": "Finalizing..."})
 
-
-            counts = {"added": 0, "skipped": len(skipped_cards), "failed": 0, "unparsable": len(unparsable_lines)}
+            counts = {"added": 0, "skipped": len(skipped_cards), "failed": 0,
+                      "unparsable": len(unparsable_lines), "reactivated": reactivated_count}
             failed_cards = []
             if add_results and add_results.get("result"):
                 results_list = add_results["result"]
-                counts["added"] = sum(1 for r in results_list if r is not None)
+                counts["added"] += sum(1 for r in results_list if r is not None)
                 # AnkiConnect's addNotes can return None for individual notes in a batch if they
                 # fail to import (e.g., due to errors or if allowDuplicate=false and it's a
                 # duplicate within the batch). This logic handles such individual failures.
