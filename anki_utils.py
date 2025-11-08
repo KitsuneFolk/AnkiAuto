@@ -120,25 +120,18 @@ def update_note_fields(note_id, fields_to_update):
     return anki_request("updateNoteFields", note=note)
 
 
-def reset_cards(note_ids):
+def reset_cards(card_ids):
     """
-    Resets (forgets) one or more notes, making their cards new again.
+    Resets (forgets) one or more cards, making them new again.
     This also ensures the cards are unsuspended so they can be studied.
     """
-    if not note_ids:
+    if not card_ids:
         return None
 
-    query = " or ".join(f"nid:{nid}" for nid in note_ids)
-    response = anki_request("findCards", query=query)
-
-    if not response or not response.get('result'):
-        logger.warning(f"No cards found for note IDs {note_ids} during reset.")
-        return None
-
-    card_ids = response['result']
-
+    # First, unsuspend the cards to ensure they are active.
     anki_request("unsuspend", cards=card_ids)
 
+    # Then, forget the cards, which resets their learning progress.
     return anki_request("forgetCards", cards=card_ids)
 
 

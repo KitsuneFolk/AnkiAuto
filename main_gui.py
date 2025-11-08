@@ -318,28 +318,56 @@ class AnkiImporterApp:
                    "text": f"Adding {len(notes_to_add)} new cards..."})
             add_results = anki_utils.add_notes_bulk(notes_to_add)
 
-            # Add notes that were duplicates in the ignored deck
+            # Batch-reactivate notes found in the ignored deck
             q.put({"type": "progress_update", "deck_name": deck_name, "value": 85,
                    "text": f"Reactivating {len(notes_to_reactivate)} cards..."})
-            reactivated_count = 0
-            for note_data in notes_to_reactivate:
-                note_id = note_data["note_id"]
-                target_deck = note_data["target_deck"]
-                new_back = note_data["back_new"]
 
-                # Find all cards for the note
-                card_ids_response = anki_utils.find_cards(f"nid:{note_id}")
-                if card_ids_response and card_ids_response.get("result"):
-                    card_ids = card_ids_response["result"]
-                    # Move cards to the target deck
-                    anki_utils.change_card_deck(card_ids, target_deck)
-                    # Update the 'Back' field
-                    anki_utils.update_note_fields(note_id, {"Back": new_back})
-                    # Reset the cards to make them new again
-                    anki_utils.reset_cards(card_ids)
-                    reactivated_count += 1
-                else:
-                    logger.warning(f"Could not find cards for note ID {note_id} to reactivate.")
+            reactivated_count = 0
+            if notes_to_reactivate:
+                # Group notes by their target deck
+                notes_by_deck = {}
+                for note in notes_to_reactivate:
+                    deck = note["target_deck"]
+                    if deck not in notes_by_deck:
+                        notes_by_deck[deck] = []
+                    notes_by_deck[deck].append(note)
+
+                for target_deck, notes_in_deck in notes_by_deck.items():
+                    note_ids_to_reactivate = [note["note_id"] for note in notes_in_deck]
+                    query = " or ".join(f"nid:{nid}" for nid in note_ids_to_reactivate)
+                    all_card_ids_response = anki_utils.find_cards(query)
+
+                    if all_card_ids_response and all_card_ids_response.get("result"):
+                        all_card_ids = all_card_ids_response["result"]
+
+                        # Move all found cards to the target deck in one batch.
+                        anki_utils.change_card_deck(all_card_ids, target_deck)
+
+                        # Create a list of actions to update the 'Back' field for each note.
+                        update_actions = [
+                            {
+                                "action": "updateNoteFields",
+                                "params": {
+                                    "note": {
+                                        "id": note_data["note_id"],
+                                        "fields": {"Back": note_data["back_new"]},
+                                    }
+                                }
+                            }
+                            for note_data in notes_in_deck
+                        ]
+
+                        # Execute all updates in a single 'multi' request.
+                        if update_actions:
+                            anki_utils.anki_request("multi", actions=update_actions)
+
+                        # Reset all the cards in one batch.
+                        anki_utils.reset_cards(all_card_ids)
+
+                        reactivated_count += len(notes_in_deck)
+                    else:
+                        logger.warning(
+                            f"Could not find any cards for note IDs {note_ids_to_reactivate} to reactivate in deck {target_deck}.")
 
             q.put({"type": "progress_update", "deck_name": deck_name, "value": 95, "text": "Finalizing..."})
 
